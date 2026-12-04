@@ -18,7 +18,7 @@
     "build": "tsc -p tsconfig.json && npm run build:ui",
     "build:ui": "vite build",
     "verify": "node scripts/verify-with-mock.mjs",
-    "dist:mac": "npm run build && electron-builder --mac dmg --x64 --arm64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac dmg --arm64 --publish never",
     "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never",
     "dist": "npm run dist:mac && npm run dist:win"
   },

@@ -49,7 +49,7 @@ npm run dev
 
 ```bash
 npm run build          # tsc + vite build，产物在 dist-electron/ 与 service/public/
-npm run dist:mac       # macOS dmg（x64 + arm64）
+npm run dist:mac       # macOS dmg（arm64 / Apple 芯片）
 npm run dist:win       # Windows nsis（x64）
 npm run dist           # 双平台
 ```
@@ -61,7 +61,7 @@ npm run dist           # 双平台
 主仓库在 Gitee，[GitHub 仓库](https://github.com/jiashaoying/llm-platform-desktop) 为其镜像；Gitee 的「仓库镜像管理」会把分支与标签同步到 GitHub，由 GitHub Actions 执行流水线。
 
 - 推送到 `main` 或发起 PR：`.github/workflows/ci.yml` 安装依赖、构建（tsc + vite）并运行 `npm run verify`，随后在 macOS / Windows 上打包，产物以 Actions artifacts 保留 14 天，不创建 Release。
-- 推送 `v*` 标签：`.github/workflows/release.yml` 以标签号作为版本号打包 macOS（x64 + arm64 dmg）与 Windows（x64 nsis），并创建同名 GitHub Release。
+- 推送 `v*` 标签：`.github/workflows/release.yml` 以标签号作为版本号打包 macOS（arm64 dmg）与 Windows（x64 nsis），并创建同名 GitHub Release。
 
 发版只需打标签并推送：
 
