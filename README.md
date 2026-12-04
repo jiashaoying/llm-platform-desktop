@@ -1,5 +1,8 @@
 # LLM Platform Desktop
 
+[![CI](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/ci.yml)
+[![Release](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/release.yml/badge.svg)](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/release.yml)
+
 把 `llm-api-platform` 的大模型中转能力做成一个桌面客户端：打开应用即在后台启动本地中转服务，用**账号密码登录管理后台**，再在控制台内用**企业微信扫码连接远端大模型平台**，随后局域网客户端可通过 OpenAI / Anthropic 兼容接口接入。
 
 管理后台登录与企业微信扫码是两套**完全独立**的验证体系：
