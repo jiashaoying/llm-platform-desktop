@@ -45,7 +45,7 @@ jobs:
           - os: windows-latest
             name: windows-nsis
             cmd: npm run dist:win
-            artifacts: release/**/*.exe
+            artifacts: release/**/*Setup*.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
