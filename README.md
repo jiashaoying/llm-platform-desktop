@@ -3,6 +3,14 @@
 [![CI](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/ci.yml)
 [![Release](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/release.yml/badge.svg)](https://github.com/jiashaoying/llm-platform-desktop/actions/workflows/release.yml)
 
+![Electron](https://img.shields.io/badge/Electron-30-47848F?logo=electron&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=0B1C2A)
+![Vite](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?logo=tailwindcss&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-2F74C0)
+[![License](https://img.shields.io/badge/license-MIT-3DA639)](./LICENSE)
+
 把 `llm-api-platform` 的大模型中转能力做成一个桌面客户端：打开应用即在后台启动本地中转服务，用**账号密码登录管理后台**，再在控制台内用**企业微信扫码连接远端大模型平台**，随后局域网客户端可通过 OpenAI / Anthropic 兼容接口接入。
 
 管理后台登录与企业微信扫码是两套**完全独立**的验证体系：
@@ -119,3 +127,7 @@ docs/       使用帮助文档（如《忘记管理员密码》）
 ```
 
 `service/` 中的后端业务代码与原项目完全一致，所有 `/api/admin/*` 与 `/v1/*` 契约保持不变。
+
+## 许可证
+
+[MIT](./LICENSE) © 2026 贾少英
