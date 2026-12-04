@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: 构建与端到端验证
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: 安装依赖
+        run: npm ci --ignore-scripts
+      - name: 构建（tsc + vite）
+        run: npm run build
+      - name: 端到端验证
+        run: npm run verify
+
+  package:
+    name: 打包 ${{ matrix.name }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos-dmg
+            cmd: npm run dist:mac
+            artifacts: release/**/*.dmg
+          - os: windows-latest
+            name: windows-nsis
+            cmd: npm run dist:win
+            artifacts: release/**/*.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: 安装依赖
+        run: npm ci --ignore-scripts
+        shell: bash
+      - name: 打包
+        run: ${{ matrix.cmd }}
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-${{ github.sha }}
+          path: ${{ matrix.artifacts }}
+          if-no-files-found: error
+          retention-days: 14

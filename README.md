@@ -45,6 +45,24 @@ npm run dist           # 双平台
 
 > 打包需要本机有足够磁盘空间（Electron 二进制与 electron-builder 缓存约数百 MB）。macOS 打 Windows 包可能需要 Wine；CI 中建议分平台执行。
 
+## 持续集成与发布
+
+主仓库在 Gitee，[GitHub 仓库](https://github.com/jiashaoying/llm-platform-desktop) 为其镜像；Gitee 的「仓库镜像管理」会把分支与标签同步到 GitHub，由 GitHub Actions 执行流水线。
+
+- 推送到 `main` 或发起 PR：`.github/workflows/ci.yml` 安装依赖、构建（tsc + vite）并运行 `npm run verify`，随后在 macOS / Windows 上打包，产物以 Actions artifacts 保留 14 天，不创建 Release。
+- 推送 `v*` 标签：`.github/workflows/release.yml` 以标签号作为版本号打包 macOS（x64 + arm64 dmg）与 Windows（x64 nsis），并创建同名 GitHub Release。
+
+发版只需打标签并推送：
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+镜像同步有约 5 分钟延迟。产物未做代码签名：macOS 首次打开需右键「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/LLM Platform Desktop.app"`；Windows 会出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
+
+依赖版本由 `package-lock.json` 锁定，CI 使用 `npm ci --ignore-scripts` 安装并缓存 npm 依赖（跳过 electron 的二进制下载与 macOS 专有的开发期重签名脚本，打包时由 electron-builder 自行获取 Electron）。
+
 ## 使用
 
 - **管理后台登录**：账号 + 密码登录控制台，支持首次初始化与修改密码；与企业微信扫码互不影响。忘记密码见 [docs/admin-password-reset.md](docs/admin-password-reset.md)。
