@@ -1,0 +1,83 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    @apply bg-[#F8FAFC] text-[#0F172A] font-sans antialiased;
+    font-size: 14px;
+  }
+
+  .dark body {
+    @apply bg-[#0F172A] text-slate-100;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-slate-300/70 dark:bg-slate-600/70;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-slate-200/80 bg-white shadow-card transition-all duration-300 dark:border-slate-700/60 dark:bg-slate-900;
+  }
+
+  .panel-hover:hover {
+    @apply -translate-y-0.5 shadow-float;
+  }
+
+  .title-text {
+    @apply text-2xl font-semibold tracking-tight text-slate-900 dark:text-white;
+  }
+
+  .subtitle-text {
+    @apply text-base font-semibold text-slate-800 dark:text-slate-100;
+  }
+
+  .muted-text {
+    @apply text-sm text-slate-500 dark:text-slate-400;
+  }
+
+  .field-input {
+    @apply w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white;
+  }
+}
+
+.glass-sidebar {
+  background: linear-gradient(165deg, #111827 0%, #0F172A 55%, #1E1B4B 100%);
+}
+
+.app-drag-region {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+  user-select: auto;
+}
+
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 1px solid rgba(16, 185, 129, 0.55);
+  animation: pulseRing 2.2s infinite;
+}

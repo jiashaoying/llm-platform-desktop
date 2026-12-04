@@ -1,0 +1,11 @@
+node_modules/
+dist-electron/
+release/
+data/
+logs/
+*.log
+.env
+service/data/
+service/logs/
+service/public/index.html
+service/public/assets/

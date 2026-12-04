@@ -1,0 +1,16 @@
+{
+  "name": "llm-api-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local LLM API relay with tenant API keys, QR-code admin login and automatic token renewal",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "node dev/e2e.mjs",
+    "mock": "node dev/mock-platform.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
