@@ -27,7 +27,7 @@ if (!existsSync(plist)) {
 for (const [key, value] of [
   ['CFBundleName', name],
   ['CFBundleDisplayName', name],
-  ['CFBundleIdentifier', 'com.jiashaoying.llm-platform-desktop'],
+  ['CFBundleIdentifier', 'com.younghero.llm-platform-desktop'],
   ['CFBundleIconFile', 'app.icns'],
 ]) {
   const result = spawnSync('plutil', ['-replace', key, '-string', value, plist], { encoding: 'utf8' })
