@@ -14,6 +14,7 @@ import { adminApi, ApiError } from '../api/client'
 import type { AdminStatus, LogEntry } from '../api/types'
 import { CopyButton } from '../components/CopyButton'
 import { ConfirmDialog } from '../components/Modal'
+import { logStatusLabel, logStatusTone } from '../utils/logs'
 import { Badge, Button, Card, EmptyState, Stat } from '../components/primitives'
 import { useToast } from '../components/Toast'
 import type { ViewId } from '../App'
@@ -180,7 +181,7 @@ export function Dashboard({
                 <span className="w-20 shrink-0 text-slate-400">{new Date(log.at).toLocaleTimeString('zh-CN', { hour12: false })}</span>
                 <span className="w-24 shrink-0 truncate font-medium text-slate-700 dark:text-slate-200">{log.tenant}</span>
                 <code className="min-w-0 flex-1 truncate text-slate-500">{log.endpoint}</code>
-                <Badge tone={log.status < 400 ? 'success' : 'danger'}>{log.status}</Badge>
+                <Badge tone={logStatusTone(log.status)}>{logStatusLabel(log.status)}</Badge>
                 <span className="w-16 text-right text-slate-400">{log.duration_ms}ms</span>
               </div>
             ))}

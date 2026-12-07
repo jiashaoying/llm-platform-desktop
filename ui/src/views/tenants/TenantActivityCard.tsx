@@ -1,6 +1,7 @@
 import { TerminalSquare } from 'lucide-react'
 import type { LogEntry } from '../../api/types'
 import { Badge, Card, EmptyState } from '../../components/primitives'
+import { isClientCancelled, logStatusLabel, logStatusTone } from '../../utils/logs'
 import { formatDuration, formatNumber, formatTime } from './utils'
 
 export function TenantActivityCard({ entries }: { entries: LogEntry[] }) {
@@ -19,7 +20,7 @@ export function TenantActivityCard({ entries }: { entries: LogEntry[] }) {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono tabular-nums text-slate-400">{formatTime(entry.at, '—')}</span>
                 <Badge tone={entry.protocol === 'anthropic' ? 'info' : 'neutral'}>{entry.protocol || 'unknown'}</Badge>
-                <Badge tone={entry.status < 400 ? 'success' : 'danger'}>{entry.status}</Badge>
+                <Badge tone={logStatusTone(entry.status)}>{logStatusLabel(entry.status)}</Badge>
                 <span className="ml-auto shrink-0 font-mono tabular-nums text-slate-400">{formatDuration(entry.duration_ms)}</span>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-500 dark:text-slate-400">
@@ -33,7 +34,11 @@ export function TenantActivityCard({ entries }: { entries: LogEntry[] }) {
                 {entry.stream && <Badge>流式</Badge>}
                 {entry.model_fallback && <Badge tone="warning">模型兜底</Badge>}
               </div>
-              {entry.error && <p className="mt-1 line-clamp-2 text-rose-500">{entry.error}</p>}
+              {entry.error && (
+                <p className={`mt-1 line-clamp-2 ${isClientCancelled(entry.status) ? 'text-slate-400 dark:text-slate-500' : 'text-rose-500'}`}>
+                  {entry.error}
+                </p>
+              )}
             </div>
           ))}
         </div>

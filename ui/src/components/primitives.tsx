@@ -53,7 +53,7 @@ export function Card({ title, subtitle, action, children, className = '' }: Card
   )
 }
 
-type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'info'
+export type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'info'
 
 const tones: Record<Tone, string> = {
   neutral: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',

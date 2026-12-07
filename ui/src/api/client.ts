@@ -51,6 +51,7 @@ export const adminApi = {
   models: () => api<{ models: Model[] }>('/api/admin/models'),
   account: () => api<UpstreamAccount>('/api/admin/upstream/account'),
   logs: (after: number) => api<LogPage>(`/api/admin/logs?after=${after}`),
+  clearLogs: () => api<{ ok: boolean; next_seq: number }>('/api/admin/logs/clear', { method: 'POST' }),
   tenants: () => api<{ tenants: Tenant[] }>('/api/admin/tenants'),
   tenantDetail: (id: string) => api<TenantDetail>(`/api/admin/tenants/${encodeURIComponent(id)}`),
   createTenant: (body: { name: string; note: string }) =>

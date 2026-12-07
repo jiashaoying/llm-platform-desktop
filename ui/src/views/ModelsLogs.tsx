@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Boxes, CircleDot, RefreshCw, Search, TerminalSquare } from 'lucide-react'
+import { Boxes, CircleDot, RefreshCw, Search, TerminalSquare, Trash2 } from 'lucide-react'
 import { adminApi } from '../api/client'
 import type { LogEntry, Model } from '../api/types'
 import { Badge, Button, EmptyState, Stat } from '../components/primitives'
 import { usePolling } from '../hooks/usePolling'
+import { isClientCancelled, isFailedStatus, logStatusLabel, logStatusTone } from '../utils/logs'
 import type { ViewId } from '../App'
 
 export function ModelsLogs({ authenticated, onGo }: { authenticated: boolean; onGo: (view: ViewId) => void }) {
@@ -11,6 +12,7 @@ export function ModelsLogs({ authenticated, onGo }: { authenticated: boolean; on
   const [entries, setEntries] = useState<LogEntry[]>([])
   const [filter, setFilter] = useState('')
   const [autoRefresh, setAutoRefresh] = useState(true)
+  const [clearing, setClearing] = useState(false)
   const seqRef = useRef(0)
 
   const loadModels = useCallback(async () => {
@@ -27,9 +29,25 @@ export function ModelsLogs({ authenticated, onGo }: { authenticated: boolean; on
       return null
     })
     if (!page) return
+    // 清空后游标会前移，忽略清空前发出的过期请求，避免旧日志重新出现
+    if (page.next_seq < seqRef.current) return
     seqRef.current = page.next_seq
     if (page.entries.length) {
-      setEntries((current) => [...page.entries, ...current].slice(0, 200))
+      // 服务端按 seq 升序返回，这里反转为最新在前，再拼到列表顶部
+      setEntries((current) => [...page.entries.slice().reverse(), ...current].slice(0, 200))
+    }
+  }, [])
+
+  const clearLogs = useCallback(async () => {
+    setClearing(true)
+    try {
+      const result = await adminApi.clearLogs()
+      seqRef.current = result.next_seq
+      setEntries([])
+    } catch (error) {
+      console.error('清空请求日志失败：', error)
+    } finally {
+      setClearing(false)
     }
   }, [])
 
@@ -70,7 +88,7 @@ export function ModelsLogs({ authenticated, onGo }: { authenticated: boolean; on
       <div className="grid grid-cols-3 gap-4">
         <Stat label="可用模型" value={models.length} />
         <Stat label="已记录请求" value={entries.length} />
-        <Stat label="错误请求" value={entries.filter((entry) => entry.status >= 400).length} />
+        <Stat label="错误请求" value={entries.filter((entry) => isFailedStatus(entry.status)).length} />
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
@@ -94,17 +112,28 @@ export function ModelsLogs({ authenticated, onGo }: { authenticated: boolean; on
         </section>
 
         <section className="panel overflow-hidden lg:col-span-3">
-          <div className="flex items-center gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
-            <TerminalSquare className="h-4 w-4 text-brand-500" />
+          <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
+            <TerminalSquare className="h-4 w-4 shrink-0 text-brand-500" />
             <h2 className="subtitle-text">请求日志</h2>
-            <div className="relative ml-auto w-48">
-              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                placeholder="过滤租户 / 模型 / 端点"
-                className="field-input py-1.5 pl-8 text-xs"
-              />
+            <span className="text-xs text-slate-400">最近 {visible.length} 条</span>
+            <div className="ml-auto flex items-center gap-2">
+              <div className="relative w-48">
+                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  placeholder="过滤租户 / 模型 / 端点"
+                  className="field-input py-1.5 pl-8 text-xs"
+                />
+              </div>
+              <Button
+                variant="secondary"
+                className="shrink-0 px-3 py-1.5 text-xs"
+                loading={clearing}
+                onClick={() => void clearLogs()}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> 清空视图
+              </Button>
             </div>
           </div>
           {visible.length === 0
@@ -115,7 +144,7 @@ export function ModelsLogs({ authenticated, onGo }: { authenticated: boolean; on
                   <div className="flex items-center gap-2">
                     <span className="text-slate-400">{new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false })}</span>
                     <Badge tone={entry.protocol === 'anthropic' ? 'info' : 'neutral'}>{entry.protocol}</Badge>
-                    <Badge tone={entry.status < 400 ? 'success' : 'danger'}>{entry.status}</Badge>
+                    <Badge tone={logStatusTone(entry.status)}>{logStatusLabel(entry.status)}</Badge>
                     <span className="truncate font-medium text-slate-700 dark:text-slate-200">{entry.tenant}</span>
                     <span className="ml-auto shrink-0 text-slate-400">{entry.duration_ms}ms</span>
                   </div>
@@ -126,14 +155,14 @@ export function ModelsLogs({ authenticated, onGo }: { authenticated: boolean; on
                     {entry.stream && <Badge>流式</Badge>}
                     {entry.model_fallback && <Badge tone="warning">模型兜底</Badge>}
                   </div>
-                  {entry.error && <p className="mt-1 truncate text-rose-500">{entry.error}</p>}
+                  {entry.error && (
+                    <p className={`mt-1 truncate ${isClientCancelled(entry.status) ? 'text-slate-400 dark:text-slate-500' : 'text-rose-500'}`}>
+                      {entry.error}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>}
-          <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-xs text-slate-400 dark:border-slate-800">
-            <span>最近 {visible.length} 条</span>
-            <button type="button" onClick={() => { setEntries([]); seqRef.current = 0 }} className="cursor-pointer transition hover:text-brand-600">清空视图</button>
-          </div>
         </section>
       </div>
     </div>

@@ -55,18 +55,82 @@ function createTailTap(maxBytes) {
 }
 
 function extractUsageFromText(text) {
-  const matches = [...text.matchAll(/"usage"\s*:\s*\{[^{}]*\}/g)]
-  if (!matches.length) return null
+  const index = text.lastIndexOf('"usage"')
+  if (index < 0) return null
+  const start = text.indexOf('{', index)
+  if (start < 0) return null
+  // usage 里可能嵌套 details 对象，用括号配对切出完整 JSON，避免正则被内层 {} 截断
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) {
+        try {
+          const usage = JSON.parse(text.slice(start, i + 1))
+          const input = usage.prompt_tokens ?? usage.input_tokens ?? null
+          const output = usage.completion_tokens ?? usage.output_tokens ?? null
+          const total = usage.total_tokens ?? (input !== null && output !== null ? input + output : null)
+          return { input, output, total }
+        } catch {
+          return null
+        }
+      }
+    }
+  }
+  return null
+}
+
+/** 截取 usage 附近的原文，便于日志排查上游到底返回了什么 */
+function usageSnippet(text) {
+  const index = text.lastIndexOf('"usage"')
+  if (index < 0) return ''
+  return text.slice(index, index + 200).replace(/\s+/g, ' ')
+}
+
+/** 上游是否已经给出结束原因（说明生成已完成，只剩收尾 chunk） */
+const FINISH_RE = /"finish_reason"\s*:\s*"(?:stop|length|tool_calls|function_call|content_filter)"/
+
+/**
+ * 下游已断开时，把上游剩余的收尾数据（usage chunk、[DONE]）读完。
+ * 仅用于统计 token，不再写回客户端，且有 2 秒上限，避免挂住连接。
+ */
+async function drainRemainder(reader, tap, limitMs = 2000) {
+  let timer
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ timeout: true }), limitMs)
+  })
   try {
-    const parsed = JSON.parse(`{${matches[matches.length - 1][0]}}`)
-    const usage = parsed.usage || {}
-    return {
-      input: usage.prompt_tokens ?? null,
-      output: usage.completion_tokens ?? null,
-      total: usage.total_tokens ?? null,
+    while (true) {
+      const next = await Promise.race([reader.read(), timeout])
+      if (next.timeout) {
+        try {
+          await reader.cancel()
+        } catch {
+          // ignore
+        }
+        break
+      }
+      if (next.done) break
+      tap.push(Buffer.from(next.value))
     }
   } catch {
-    return null
+    // 上游已结束或被取消，忽略
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -199,12 +263,26 @@ export function createRelay({ config, upstream, log = () => {} }) {
       }
     }
 
+    // 流式请求注入 include_usage，让上游在末尾补一个 usage chunk，便于统计 token
+    const plainBodyBuf = bodyBuf
+    let usageInjected = false
+    if (info.stream && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const options = parsed.stream_options && typeof parsed.stream_options === 'object' ? parsed.stream_options : {}
+      parsed.stream_options = { include_usage: true, ...options }
+      bodyBuf = Buffer.from(JSON.stringify(parsed))
+      usageInjected = true
+    }
+
     const clientAbort = new AbortController()
     let clientGone = false
+    // 流式分支把上游尾部数据挂到这里，用于判断下游断开时生成是否已完成
+    let streamTap = null
     const onClose = () => {
       if (!res.writableEnded) {
         clientGone = true
-        clientAbort.abort()
+        // 上游已给出 finish_reason 时不立刻取消，否则读不到 usage chunk；
+        // 生成中途被取消则立即 abort，避免白烧上游额度
+        if (!(streamTap && FINISH_RE.test(streamTap.text()))) clientAbort.abort()
       }
     }
     res.on('close', onClose)
@@ -213,11 +291,21 @@ export function createRelay({ config, upstream, log = () => {} }) {
     let upstreamRes
     try {
       upstreamRes = await chatWithAuth(bodyBuf, signal)
+      // 上游不认识 stream_options 时会整条请求 400，去掉参数重试一次
+      if (usageInjected && upstreamRes.status === 400) {
+        try {
+          await upstreamRes.body?.cancel()
+        } catch {
+          // ignore
+        }
+        info.usage_unsupported = true
+        upstreamRes = await chatWithAuth(plainBodyBuf, signal)
+      }
     } catch (err) {
       res.removeListener('close', onClose)
       if (clientAbort.signal.aborted) {
         info.status = 499
-        info.error = '客户端断开'
+        info.error = '客户端已取消'
         return info
       }
       const { status, message } = mapUpstreamFailure(err)
@@ -249,6 +337,7 @@ export function createRelay({ config, upstream, log = () => {} }) {
         'Content-Type': 'text/event-stream; charset=utf-8',
       }))
       const tap = createTailTap(16 * 1024)
+      streamTap = tap
       const reader = upstreamRes.body.getReader()
       try {
         while (true) {
@@ -258,23 +347,44 @@ export function createRelay({ config, upstream, log = () => {} }) {
           tap.push(chunk)
           const ok = await writeChunk(res, chunk)
           if (!ok) {
-            info.error = '客户端断开'
-            try {
-              await reader.cancel()
-            } catch {
-              // ignore
+            // 下游断开：上游已给出 finish_reason 说明生成已完成，读完收尾仅为拿到 usage
+            if (FINISH_RE.test(tap.text())) {
+              info.finished_before_close = true
+              await drainRemainder(reader, tap)
+            } else {
+              info.status = 499
+              info.error = '客户端已取消'
+              try {
+                await reader.cancel()
+              } catch {
+                // ignore
+              }
             }
             break
           }
+          info.sent_bytes = (info.sent_bytes || 0) + chunk.length
         }
         if (!res.writableEnded) res.end()
       } catch (err) {
-        info.error = clientGone ? '客户端断开' : err.message
+        if (clientGone) {
+          if (FINISH_RE.test(tap.text())) {
+            info.finished_before_close = true
+          } else {
+            info.status = 499
+            info.error = '客户端已取消'
+          }
+        } else {
+          info.error = err.message
+        }
         if (!res.writableEnded) res.destroy()
       } finally {
         res.removeListener('close', onClose)
       }
       info.usage = extractUsageFromText(tap.text())
+      if (!info.usage) {
+        info.usage_missing = true
+        info.usage_raw = usageSnippet(tap.text())
+      }
       return info
     }
 
@@ -354,7 +464,7 @@ export function createRelay({ config, upstream, log = () => {} }) {
       res.removeListener('close', onClose)
       if (clientAbort.signal.aborted) {
         info.status = 499
-        info.error = '客户端断开'
+        info.error = '客户端已取消'
         return info
       }
       const { status, message } = mapUpstreamFailure(err)
@@ -394,7 +504,7 @@ export function createRelay({ config, upstream, log = () => {} }) {
           const ok = await writeChunk(res, Buffer.from(formatSSE(event, data)))
           if (!ok) {
             closed = true
-            throw new Error('客户端断开')
+            throw new Error('客户端已取消')
           }
         }).catch(() => {
           closed = true
@@ -431,11 +541,16 @@ export function createRelay({ config, upstream, log = () => {} }) {
           if (!res.writableEnded) res.end()
         }
       } catch (err) {
-        translator.fail(clientGone ? '客户端断开' : err.message)
+        translator.fail(clientGone ? '客户端已取消' : err.message)
         await chain
         if (!res.writableEnded) res.end()
       } finally {
         res.removeListener('close', onClose)
+      }
+      // 下游提前断开：标记为取消（499），不按错误统计
+      if (closed || clientGone) {
+        info.status = 499
+        info.error = '客户端已取消'
       }
       info.usage = {
         input: translator.usage.input_tokens,

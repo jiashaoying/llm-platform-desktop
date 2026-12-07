@@ -16,6 +16,14 @@ export function createLogBus({ capacity = 500 } = {}) {
   }
 
   /**
+   * 清空缓冲区。seq 不回退，保证已经拿到旧游标的客户端不会漏读之后的新日志。
+   */
+  function clear() {
+    entries.length = 0
+    return { next_seq: seq }
+  }
+
+  /**
    * 按租户聚合内存窗口内的请求日志。窗口固定为当前缓冲区（最多 capacity 条），
    * 服务重启后清零，因此统计不是全生命周期累计。
    */
@@ -31,7 +39,8 @@ export function createLogBus({ capacity = 500 } = {}) {
 
     for (const entry of matched) {
       const status = Number(entry.status) || 0
-      if (status >= 400 || entry.error) errors += 1
+      // 499 是客户端主动取消，不算服务错误
+      if (status !== 499 && (status >= 400 || entry.error)) errors += 1
       const duration = Number(entry.duration_ms)
       if (Number.isFinite(duration)) durationSum += duration
       const usage = entry.usage || {}
@@ -60,5 +69,5 @@ export function createLogBus({ capacity = 500 } = {}) {
     }
   }
 
-  return { add, list, summarize }
+  return { add, list, clear, summarize }
 }

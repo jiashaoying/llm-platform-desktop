@@ -409,6 +409,18 @@ async function handleAdmin(req, res, url) {
     return
   }
 
+  if (pathname === '/api/admin/logs/clear' && req.method === 'POST') {
+    if (!requireAdmin(req, res)) return
+    if (!checkCsrf(req)) {
+      drain(req)
+      sendJson(res, 403, { error: '来源校验失败' })
+      return
+    }
+    drain(req)
+    sendJson(res, 200, { ok: true, ...logbus.clear() })
+    return
+  }
+
   if (pathname === '/api/admin/tenants' && req.method === 'GET') {
     if (!requireAdmin(req, res)) return
     sendJson(res, 200, { tenants: store.get().tenants.map(adminTenantView) })
@@ -556,7 +568,11 @@ function logRelayInfo(tenant, info) {
   })
   const usage = info.usage ? ` tokens=${info.usage.input ?? '?'}/${info.usage.output ?? '?'}` : ''
   const err = info.error ? ` err=${info.error}` : ''
-  log(`relay ${tenant.name} ${info.endpoint} model=${info.model || '-'} status=${info.status} ${info.duration_ms}ms${usage}${err}`)
+  const sent = info.sent_bytes ? ` sent=${info.sent_bytes}B` : ''
+  const early = info.finished_before_close ? ' finished-before-close' : ''
+  const rejected = info.usage_unsupported ? ' stream-options-unsupported' : ''
+  const missing = info.usage_missing ? ` usage-missing raw=${info.usage_raw || '(no-usage-chunk)'}` : ''
+  log(`relay ${tenant.name} ${info.endpoint} model=${info.model || '-'} status=${info.status} ${info.duration_ms}ms${usage}${sent}${err}${early}${rejected}${missing}`)
 }
 
 async function handleV1(req, res, url, routePath) {
