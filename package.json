@@ -2,6 +2,7 @@
   "name": "llm-platform-desktop",
   "version": "0.1.0",
   "private": true,
+  "author": "贾少英 <jiashaoying@163.com>",
   "license": "MIT",
   "type": "module",
   "description": "Desktop client for the local LLM API relay service with WeCom QR login",
