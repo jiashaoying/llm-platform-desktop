@@ -194,7 +194,7 @@ function Shell() {
               <Activity className="h-3.5 w-3.5 text-emerald-400" />
               <span>服务运行时间 {status ? `${Math.floor(status.uptime_s / 60)} 分钟` : '—'}</span>
             </div>
-            <p className="text-[11px] text-slate-500">v{info?.version || '0.1.0'} · {info?.platform || 'desktop'}</p>
+            <p className="text-[11px] text-slate-500">v{info?.version || '0.2.0'} · {info?.platform || 'desktop'}</p>
           </div>
         </aside>
 
