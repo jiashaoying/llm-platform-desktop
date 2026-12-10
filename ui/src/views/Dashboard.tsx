@@ -17,17 +17,12 @@ import { ConfirmDialog } from '../components/Modal'
 import { logStatusLabel, logStatusTone } from '../utils/logs'
 import { Badge, Button, Card, EmptyState, Stat } from '../components/primitives'
 import { useToast } from '../components/Toast'
+import { Uptime } from '../components/Uptime'
 import type { ViewId } from '../App'
 
 function formatTime(value: number | null): string {
   if (!value) return '—'
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
-}
-
-function formatUptime(seconds: number): string {
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  return hours > 0 ? `${hours} 小时 ${minutes} 分` : `${minutes} 分钟`
 }
 
 export function Dashboard({
@@ -143,7 +138,7 @@ export function Dashboard({
 
         <Card title="运行指标" subtitle="当前进程与租户概况">
           <div className="space-y-3">
-            <Stat label="运行时长" value={status ? formatUptime(status.uptime_s) : '—'} hint={status ? `启动于 ${formatTime(status.started_at)}` : undefined} />
+            <Stat label="运行时长" value={<Uptime startedAt={status?.started_at} />} hint={status ? `启动于 ${formatTime(status.started_at)}` : undefined} />
             <div className="grid grid-cols-2 gap-3">
               <Stat label="租户数量" value={status?.tenant_count ?? '—'} />
               <Stat label="服务版本" value={`v${status?.version || '—'}`} />

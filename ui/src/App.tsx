@@ -17,6 +17,7 @@ import { desktop, type DesktopInfo } from './api/desktop'
 import type { AdminStatus, Session } from './api/types'
 import { Badge, Button } from './components/primitives'
 import { ToastProvider, useToast } from './components/Toast'
+import { Uptime } from './components/Uptime'
 import { AdminLogin } from './views/AdminLogin'
 import { Dashboard } from './views/Dashboard'
 import { Connect } from './views/Connect'
@@ -82,7 +83,9 @@ function Shell() {
     void refreshSession()
     void refreshStatus()
     void refreshHealth()
-    const timer = setInterval(() => void refreshHealth(), 5000)
+    const healthTimer = setInterval(() => void refreshHealth(), 5000)
+    // 定时同步服务状态，避免运行时长、令牌到期时间等信息停留在首次拉取的快照
+    const statusTimer = setInterval(() => void refreshStatus(), 15000)
     const off = desktop().onServiceEvent((event) => {
       if (event.type === 'crashed') {
         setServiceAlert(`中转服务意外退出（代码 ${event.status.exitCode}），请重新启动。`)
@@ -95,7 +98,8 @@ function Shell() {
       }
     })
     return () => {
-      clearInterval(timer)
+      clearInterval(healthTimer)
+      clearInterval(statusTimer)
       off()
     }
   }, [refreshHealth, refreshSession, refreshStatus, toast])
@@ -192,7 +196,7 @@ function Shell() {
           <div className="mt-auto space-y-3 rounded-xl border border-white/5 bg-white/[0.03] p-3 text-xs text-slate-400">
             <div className="flex items-center gap-2">
               <Activity className="h-3.5 w-3.5 text-emerald-400" />
-              <span>服务运行时间 {status ? `${Math.floor(status.uptime_s / 60)} 分钟` : '—'}</span>
+              <span>服务运行时间 <Uptime startedAt={status?.started_at} /></span>
             </div>
             <p className="text-[11px] text-slate-500">v{info?.version || '0.2.0'} · {info?.platform || 'desktop'}</p>
           </div>
