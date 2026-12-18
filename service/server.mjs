@@ -251,23 +251,36 @@ async function handleAdmin(req, res, url) {
       sendJson(res, 403, { error: '来源校验失败' })
       return
     }
+    let body
     try {
-      await readBody(req, 4096)
-    } catch {
+      body = await readBody(req, 4096)
+    } catch (err) {
       drain(req)
+      sendJson(res, err instanceof BodyTooLargeError ? 413 : 400, { error: err.message })
+      return
+    }
+    let parsed = {}
+    try {
+      parsed = body.length ? JSON.parse(body.toString('utf8')) : {}
+    } catch {
+      sendJson(res, 400, { error: '请求体不是合法 JSON' })
+      return
     }
     try {
-      const result = await adminAuth.begin({ ip: clientIp(req) })
+      const result = await adminAuth.begin({ ip: clientIp(req), mode: parsed.mode })
       res.setHeader('Set-Cookie', serializeCookie('admin_bind', result.bindToken, {
         maxAge: 1800,
         cookiePath: '/api/admin/auth',
         secure: config.cookieSecure,
       }))
-      sendJson(res, 200, {
+      const payload = {
         attempt_id: result.attemptId,
         auth_url: result.authUrl,
         expires_in: result.expiresIn,
-      })
+        mode: result.mode,
+      }
+      if (result.qrDataUrl) payload.qr_data_url = result.qrDataUrl
+      sendJson(res, 200, payload)
     } catch (err) {
       sendJson(res, err.status || 500, { error: err.message })
     }

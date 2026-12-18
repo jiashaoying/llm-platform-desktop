@@ -161,6 +161,8 @@ export interface AuthBegin {
   attempt_id: string
   auth_url: string
   expires_in: number
+  mode?: 'embed' | 'popup'
+  qr_data_url?: string | null
 }
 
 export interface AuthAttempt {

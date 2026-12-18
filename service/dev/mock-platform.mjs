@@ -8,11 +8,39 @@ const HOST = process.env.MOCK_HOST || '127.0.0.1'
 
 const state = {
   tickets: new Map(),
+  qrKeys: new Map(),
   accessToken: '',
   refreshToken: '',
   accessExpiresAt: 0,
   refreshCounter: 0,
   force401Once: false,
+  qrFetches: 0,
+  qrImageFetches: 0,
+  qrLongPolls: 0,
+}
+
+const MOCK_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+function escapeHtml(value) {
+  return String(value).replace(/[<>&"']/g, (char) => ({
+    '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;',
+  })[char] || char)
+}
+
+function approveEntry(entry) {
+  entry.approved = true
+  if (!entry.authCode) entry.authCode = 'mock-code-' + randomBytes(8).toString('hex')
+}
+
+function sendJsonp(res, payload) {
+  const text = `window.wxWW.cb(${JSON.stringify(payload)});`
+  const data = Buffer.from(text)
+  res.writeHead(200, {
+    'Content-Type': 'application/javascript; charset=utf-8',
+    'Content-Length': data.length,
+    'Cache-Control': 'no-store',
+  })
+  res.end(data)
 }
 
 function issueTokens(ttlMs = 7200_000) {
@@ -141,10 +169,27 @@ const server = createServer(async (req, res) => {
 
   if (pathname === '/api/v1/auth/wecom/ticket' && method === 'POST') {
     const ticket = 'mock-ticket-' + randomBytes(8).toString('hex')
-    state.tickets.set(ticket, { ticket, polls: 0, approved: false, issued: false, createdAt: Date.now() })
+    const qrKey = 'mock-qrkey-' + randomBytes(6).toString('hex')
+    state.tickets.set(ticket, {
+      ticket,
+      qrKey,
+      polls: 0,
+      approved: false,
+      issued: false,
+      authCode: '',
+      createdAt: Date.now(),
+    })
+    state.qrKeys.set(qrKey, ticket)
+    const authParams = new URLSearchParams({
+      ticket,
+      appid: 'mock-appid',
+      agentid: '1000002',
+      redirect_uri: 'https://mock.example.com/callback',
+      state: 'mock-state',
+    })
     sendJson(res, 200, {
       ticket,
-      auth_url: `/mock/qr?ticket=${ticket}`,
+      auth_url: `/mock/qr?${authParams.toString()}`,
       expires_in: 180,
     })
     return
@@ -173,6 +218,30 @@ const server = createServer(async (req, res) => {
     }
     entry.issued = true
     sendJson(res, 200, { status: 'approved', ...issueTokens() })
+    return
+  }
+
+  if (pathname === '/api/v1/auth/wecom/complete' && method === 'POST') {
+    const body = await readJson(req)
+    const entry = state.tickets.get(body.ticket || '')
+    if (!entry) {
+      sendJson(res, 410, { status: 'expired', error: '登录票据已失效，请重新扫码' })
+      return
+    }
+    if (!entry.approved) {
+      sendJson(res, 409, { error: '扫码尚未确认' })
+      return
+    }
+    if (!body.code || body.code !== entry.authCode) {
+      sendJson(res, 400, { error: '授权码无效' })
+      return
+    }
+    if (entry.issued) {
+      sendJson(res, 410, { status: 'expired', error: '登录票据已使用，请重新扫码' })
+      return
+    }
+    entry.issued = true
+    sendJson(res, 200, issueTokens())
     return
   }
 
@@ -253,13 +322,13 @@ const server = createServer(async (req, res) => {
     if (body.ticket) {
       const entry = state.tickets.get(body.ticket)
       if (entry) {
-        entry.approved = true
+        approveEntry(entry)
         approved = [entry.ticket]
       }
     } else {
       for (const entry of state.tickets.values()) {
         if (Date.now() - entry.createdAt <= 180_000 && !entry.issued) {
-          entry.approved = true
+          approveEntry(entry)
           approved.push(entry.ticket)
         }
       }
@@ -286,6 +355,9 @@ const server = createServer(async (req, res) => {
       accessExpiresAt: state.accessExpiresAt,
       hasAccess: Boolean(state.accessToken),
       force401Once: state.force401Once,
+      qrFetches: state.qrFetches,
+      qrImageFetches: state.qrImageFetches,
+      qrLongPolls: state.qrLongPolls,
       tickets: [...state.tickets.values()].map((entry) => ({
         ticket: entry.ticket,
         polls: entry.polls,
@@ -296,14 +368,80 @@ const server = createServer(async (req, res) => {
     return
   }
 
+  if (pathname === '/wwopen/sso/qrImg' && method === 'GET') {
+    state.qrImageFetches += 1
+    const key = url.searchParams.get('key') || ''
+    if (!state.qrKeys.has(key)) {
+      sendJson(res, 404, { error: 'qr key not found' })
+      return
+    }
+    const png = Buffer.from(MOCK_PNG_BASE64, 'base64')
+    res.writeHead(200, {
+      'Content-Type': 'image/png',
+      'Content-Length': png.length,
+      'Cache-Control': 'no-store',
+    })
+    res.end(png)
+    return
+  }
+
+  if (pathname === '/wwopen/sso/l/qrConnect' && method === 'GET') {
+    state.qrLongPolls += 1
+    const key = url.searchParams.get('key') || ''
+    const paramsOk = ['appid', 'agentid', 'redirect_uri', 'state']
+      .every((name) => Boolean(url.searchParams.get(name)))
+    const cookie = String(req.headers.cookie || '')
+    const cookieOk = cookie.includes('wwrtx.vid=mock-vid')
+    const ticket = state.qrKeys.get(key)
+    const entry = ticket ? state.tickets.get(ticket) : null
+    if (!paramsOk || !key) {
+      sendJsonp(res, { status: 'QRCODE_SCAN_ERR', errmsg: '缺少企业微信扫码参数' })
+      return
+    }
+    if (!cookieOk) {
+      sendJsonp(res, { status: 'QRCODE_SCAN_ERR', errmsg: '缺少 wwrtx Cookie' })
+      return
+    }
+    if (!entry) {
+      sendJsonp(res, { status: 'QRCODE_SCAN_ERR', errmsg: '二维码不存在' })
+      return
+    }
+    if (Date.now() - entry.createdAt > 180_000) {
+      sendJsonp(res, { status: 'QRCODE_SCAN_EXPIRED', errmsg: '二维码已失效' })
+      return
+    }
+    if (entry.issued) {
+      sendJsonp(res, { status: 'QRCODE_SCAN_EXPIRED', errmsg: '二维码已使用' })
+      return
+    }
+    if (!entry.approved) {
+      sendJsonp(res, { status: 'QRCODE_SCAN_ING' })
+      return
+    }
+    sendJsonp(res, { status: 'QRCODE_SCAN_OK', auth_code: entry.authCode })
+    return
+  }
+
   if (pathname === '/mock/qr' && method === 'GET') {
+    state.qrFetches += 1
     const ticket = url.searchParams.get('ticket') || ''
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    const entry = state.tickets.get(ticket)
+    const qrImg = entry
+      ? `<img src="/wwopen/sso/qrImg?key=${encodeURIComponent(entry.qrKey)}" alt="Mock 企业微信二维码">`
+      : ''
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Set-Cookie': [
+        'wwrtx.vid=mock-vid; Path=/; HttpOnly',
+        'wwrtx.sid=mock-sid; Path=/; HttpOnly',
+      ],
+    })
     res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <title>Mock 扫码页</title>
 <body style="font-family:system-ui;padding:40px;text-align:center">
 <h2>Mock 企业扫码登录</h2>
-<p>票据：<code>${ticket}</code></p>
+<p>票据：<code>${escapeHtml(ticket)}</code></p>
+${qrImg}
 <p>这是离线 mock 页。调用 <code>POST /mock/approve</code> 即视为扫码确认。</p>
 </body></html>`)
     return

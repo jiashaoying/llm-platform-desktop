@@ -76,6 +76,7 @@ export function createAdminAuth({ config, store, upstream, log = () => {}, now =
         : at > attempt.expiresAt + 60_000
       if (stale) {
         if (attempt.timer) clearTimeout(attempt.timer)
+        if (attempt.abort) attempt.abort.abort()
         attempts.delete(id)
       }
     }
@@ -181,7 +182,8 @@ export function createAdminAuth({ config, store, upstream, log = () => {}, now =
     log('管理员密码已更新，其余管理会话已失效')
   }
 
-  async function begin({ ip = '' } = {}) {
+  async function begin({ ip = '', mode = 'popup' } = {}) {
+    if (mode !== 'popup' && mode !== 'embed') throw httpError(400, '不支持的扫码方式')
     if (!upstream.configured) {
       throw httpError(503, '未配置上游平台地址：请在设置中填写上游平台地址后重启服务')
     }
@@ -190,24 +192,43 @@ export function createAdminAuth({ config, store, upstream, log = () => {}, now =
     const pending = [...attempts.values()].filter((a) => a.status === 'pending')
     if (pending.length >= 5) throw httpError(429, '当前扫码登录尝试过多，请稍后再试')
 
-    const { ticket, authUrl, expiresIn } = await upstream.beginTicket()
+    const ticketInfo = await upstream.beginTicket()
+    const { ticket, authUrl, expiresIn } = ticketInfo
+    let scan = null
+    if (mode === 'embed') {
+      try {
+        scan = await upstream.prepareEmbeddedScan({ authUrl })
+      } catch (err) {
+        throw httpError(502, err instanceof Error ? err.message : '获取企业微信二维码失败')
+      }
+    }
     const attempt = {
       id: 'at_' + b64url(12),
       ticket,
       bindHash: '',
       status: 'pending',
+      mode,
       createdAt: now(),
       expiresAt: now() + expiresIn * 1000 + 5000,
       user: null,
       error: null,
       timer: null,
+      abort: mode === 'embed' ? new AbortController() : null,
     }
     const bindToken = b64url(16)
     attempt.bindHash = sha256Hex(bindToken)
     attempts.set(attempt.id, attempt)
-    log(`扫码连接已发起（${attempt.id}，有效期 ${expiresIn}s）`)
-    void pollLoop(attempt)
-    return { attemptId: attempt.id, authUrl, expiresIn, bindToken }
+    log(`扫码连接已发起（${attempt.id}，方式 ${mode}，有效期 ${expiresIn}s）`)
+    if (mode === 'embed') void watchEmbeddedLoop(attempt, scan, ticketInfo)
+    else void pollLoop(attempt)
+    return {
+      attemptId: attempt.id,
+      authUrl,
+      expiresIn,
+      bindToken,
+      mode,
+      qrDataUrl: scan?.qrDataUrl ?? null,
+    }
   }
 
   async function pollLoop(attempt) {
@@ -253,6 +274,47 @@ export function createAdminAuth({ config, store, upstream, log = () => {}, now =
       attempt.status = 'expired'
       attempt.error = attempt.error || '二维码已失效，请重新刷新'
       log(`扫码连接等待超时（${attempt.id}），前端将收到 expired`)
+    }
+  }
+
+  async function watchEmbeddedLoop(attempt, scan, ticketInfo) {
+    const deadline = attempt.createdAt + Math.min(ticketInfo.expiresIn * 1000, 180_000)
+    try {
+      const outcome = await upstream.watchEmbeddedScan(scan, {
+        ticket: ticketInfo.ticket,
+        deadline,
+        signal: attempt.abort?.signal,
+      })
+      if (attempt.status !== 'pending') return
+      if (outcome.status === 'approved') {
+        try {
+          await upstream.establishSession(outcome.session, { source: 'scan-embed' })
+          attempt.status = 'approved'
+          attempt.user = outcome.session.user
+          log(`内嵌扫码连接已建立（${attempt.id}，用户 ${outcome.session.user.username || outcome.session.user.id}）`)
+        } catch (err) {
+          attempt.status = 'error'
+          attempt.error = err.message
+          log(`内嵌扫码已批准但保存上游会话失败（${attempt.id}）：${err.message}`)
+        }
+        return
+      }
+      if (outcome.status === 'expired') {
+        attempt.status = 'expired'
+        attempt.error = outcome.error || '二维码已失效，请重新刷新'
+        log(`内嵌扫码连接已失效（${attempt.id}）：${attempt.error}`)
+        return
+      }
+      attempt.status = 'error'
+      attempt.error = outcome.error || '扫码连接失败'
+      log(`内嵌扫码连接失败（${attempt.id}）：${attempt.error}`)
+    } catch (err) {
+      if (attempt.status !== 'pending') return
+      attempt.status = 'error'
+      attempt.error = err?.message || '扫码连接失败'
+      log(`内嵌扫码连接异常（${attempt.id}）：${attempt.error}`)
+    } finally {
+      attempt.abort = null
     }
   }
 

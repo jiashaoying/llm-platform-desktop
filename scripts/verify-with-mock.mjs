@@ -116,7 +116,63 @@ try {
   const session = await request('/api/admin/session', { headers: auth })
   check(session.body?.user?.username === 'admin', '管理会话用户来自账号密码')
 
-  console.log('4. 校验企业微信扫码只连接上游、不签发管理会话')
+  console.log('4. 校验内嵌二维码扫码登录')
+  const embedBegun = await request('/api/admin/auth/begin', {
+    method: 'POST',
+    headers: auth,
+    body: { mode: 'embed' },
+  })
+  check(embedBegun.response.status === 200, '内嵌扫码发起成功')
+  check(embedBegun.body?.mode === 'embed', '返回内嵌扫码模式')
+  check(typeof embedBegun.body?.auth_url === 'string' && embedBegun.body.auth_url.includes('/mock/qr?'), '返回扫码页地址')
+  const qrDataUrl = String(embedBegun.body?.qr_data_url || '')
+  check(qrDataUrl.startsWith('data:image/png;base64,'), '返回 PNG data URL 二维码')
+  const qrBytes = Buffer.from(qrDataUrl.slice('data:image/png;base64,'.length), 'base64')
+  check(
+    qrBytes.length > 8 && qrBytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+    '二维码图片为合法 PNG',
+  )
+  const mockStateAfterQr = await fetch(`http://127.0.0.1:${mockPort}/mock/state`).then((response) => response.json())
+  check(mockStateAfterQr.qrFetches >= 1, '内嵌扫码抓取了企业微信扫码页')
+  check(mockStateAfterQr.qrImageFetches >= 1, '内嵌扫码抓取了企业微信二维码图片')
+  const embedBindCookie = cookies(embedBegun.response.headers)
+  check(embedBindCookie.includes('admin_bind='), '内嵌扫码下发绑定 Cookie')
+  const embedAttemptId = embedBegun.body.attempt_id
+
+  const embedApproval = await fetch(`http://127.0.0.1:${mockPort}/mock/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  check(embedApproval.ok, 'mock 上游确认内嵌扫码授权')
+
+  let embedApproved = false
+  let embedIssuedSession = false
+  for (let index = 0; index < 20; index += 1) {
+    const polled = await request(`/api/admin/auth/attempt?attempt=${embedAttemptId}`, {
+      headers: { Cookie: `${auth.Cookie}; ${embedBindCookie}` },
+    })
+    if (polled.response.headers.getSetCookie().some((item) => item.startsWith('admin_session='))) {
+      embedIssuedSession = true
+    }
+    if (polled.body?.status === 'approved') {
+      embedApproved = true
+      break
+    }
+    await delay(350)
+  }
+  check(embedApproved, '内嵌扫码审批通过')
+  check(!embedIssuedSession, '内嵌扫码完成不再签发管理会话 Cookie')
+  const afterEmbedScan = await request('/api/admin/session', { headers: auth })
+  check(afterEmbedScan.body?.user?.username === 'admin', '内嵌扫码后管理会话仍来自账号密码')
+  const statusAfterEmbed = await request('/api/admin/status', { headers: auth })
+  check(statusAfterEmbed.body?.status === 'active', '内嵌扫码后上游状态为已连接')
+  const mockStateAfterPoll = await fetch(`http://127.0.0.1:${mockPort}/mock/state`).then((response) => response.json())
+  check(mockStateAfterPoll.qrLongPolls >= 1, '内嵌扫码通过 qrConnect 长轮询获取状态')
+  const embedDisconnected = await request('/api/admin/upstream/disconnect', { method: 'POST', headers: auth })
+  check(embedDisconnected.body?.ok === true, '内嵌扫码测试后重置上游连接')
+
+  console.log('5. 校验企业微信弹窗扫码只连接上游、不签发管理会话')
   const unauthScan = await request('/api/admin/auth/begin', { method: 'POST' })
   check(unauthScan.response.status === 401, '未登录管理后台时不能发起扫码')
 
@@ -153,7 +209,7 @@ try {
   const afterScan = await request('/api/admin/session', { headers: auth })
   check(afterScan.body?.user?.username === 'admin', '扫码后管理会话仍来自账号密码')
 
-  console.log('5. 校验管理 API 与租户 CRUD')
+  console.log('6. 校验管理 API 与租户 CRUD')
   const status = await request('/api/admin/status', { headers: auth })
   check(status.body?.status === 'active', '上游状态为已连接')
   check(status.body?.lan_urls?.length > 0, '返回局域网访问地址')
@@ -210,7 +266,7 @@ try {
   const sessionAfterDisconnect = await request('/api/admin/session', { headers: auth })
   check(sessionAfterDisconnect.response.status === 200, '断开上游后管理会话仍然有效')
 
-  console.log('6. 校验修改管理密码')
+  console.log('7. 校验修改管理密码')
   const changed = await request('/api/admin/auth/password', {
     method: 'POST',
     headers: auth,

@@ -72,7 +72,8 @@ export const adminApi = {
     api<AdminAuthResult>('/api/admin/auth/login', { method: 'POST', body }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     api<{ ok: boolean }>('/api/admin/auth/password', { method: 'POST', body }),
-  beginAuth: () => api<AuthBegin>('/api/admin/auth/begin', { method: 'POST' }),
+  beginAuth: (mode?: 'embed' | 'popup') =>
+    api<AuthBegin>('/api/admin/auth/begin', { method: 'POST', body: mode ? { mode } : {} }),
   attempt: (attemptId: string) =>
     api<AuthAttempt>(`/api/admin/auth/attempt?attempt=${encodeURIComponent(attemptId)}`),
 }

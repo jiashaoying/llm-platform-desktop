@@ -1,3 +1,5 @@
+import { prepareWecomQr, watchWecomQr } from './wecom-qr.mjs'
+
 export class UpstreamError extends Error {
   constructor(code, message, options) {
     super(message, options)
@@ -111,6 +113,42 @@ export function createUpstream({ config, store, log = () => {}, fetchImpl = fetc
       status: 'expired',
       error: typeof body?.error === 'string' && body.error ? body.error : `扫码登录已失效（HTTP ${res.status}）`,
     }
+  }
+
+  async function prepareEmbeddedScan({ authUrl } = {}) {
+    try {
+      return await prepareWecomQr({
+        authUrl,
+        upstreamBaseUrl: config.upstreamBaseUrl,
+        fetchImpl,
+        timeoutMs: Math.min(config.upstreamTimeoutMs, 15_000),
+      })
+    } catch (err) {
+      throw new UpstreamError('wecom_qr', err?.message || '获取企业微信二维码失败')
+    }
+  }
+
+  async function watchEmbeddedScan(scan, { ticket, deadline, signal } = {}) {
+    const outcome = await watchWecomQr({
+      scan,
+      deadline,
+      fetchImpl,
+      signal,
+      now,
+    })
+    if (outcome.status !== 'approved') return outcome
+
+    const res = await platformRequest('/api/v1/auth/wecom/complete', {
+      method: 'POST',
+      body: { ticket, code: outcome.code },
+    })
+    if (!res.ok) {
+      return { status: 'error', error: await readErrorMessage(res) }
+    }
+    const body = await res.json().catch(() => null)
+    const session = sessionFrom(body)
+    if (!session) return { status: 'error', error: '上游完成登录响应缺少令牌' }
+    return { status: 'approved', session }
   }
 
   async function establishSession(session, { source = 'scan' } = {}) {
@@ -394,6 +432,8 @@ export function createUpstream({ config, store, log = () => {}, fetchImpl = fetc
     configured,
     beginTicket,
     pollTicket,
+    prepareEmbeddedScan,
+    watchEmbeddedScan,
     establishSession,
     disconnect,
     refreshNow,

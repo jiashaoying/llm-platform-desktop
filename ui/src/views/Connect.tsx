@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   CheckCircle2,
+  ExternalLink,
   LockKeyhole,
   QrCode,
   TriangleAlert,
@@ -11,11 +12,13 @@ import { ConfirmDialog } from '../components/Modal'
 import { Badge, Button, Card } from '../components/primitives'
 import { useToast } from '../components/Toast'
 import { ConnectedPanel } from './connect/ConnectedPanel'
+import { EmbeddedQrPanel } from './connect/EmbeddedQrPanel'
 import { ScanWaitingPanel } from './connect/ScanWaitingPanel'
 import { useScanPolling } from './connect/useScanPolling'
 import type { ViewId } from '../App'
 
 type Phase = 'idle' | 'starting' | 'waiting' | 'approved' | 'expired' | 'error'
+type ScanMode = 'embed' | 'popup'
 
 const POPUP_NAME = 'wecom-login'
 const POPUP_FEATURES = 'width=520,height=760'
@@ -35,6 +38,7 @@ export function Connect({
 }) {
   const [attempt, setAttempt] = useState<AuthBegin | null>(null)
   const [phase, setPhase] = useState<Phase>('idle')
+  const [scanMode, setScanMode] = useState<ScanMode>('embed')
   const [deadline, setDeadline] = useState(0)
   const [now, setNow] = useState(Date.now())
   const [message, setMessage] = useState('')
@@ -101,21 +105,40 @@ export function Connect({
     setMessage('登录等待超时，二维码已失效，请重新发起扫码')
   }, [now, deadline, phase])
 
-  const begin = (): void => {
+  const begin = (mode: ScanMode = 'embed'): void => {
     if (!configured) {
       toast('请先在设置中填写上游平台地址', 'error')
       onGo('settings')
       return
     }
+    setScanMode(mode)
     setPhase('starting')
     setMessage('')
-    // 桌面端由主进程放行弹窗，网页端必须先在点击事件内占位，否则异步 open 会被拦截
+    if (mode === 'embed') {
+      popup?.close()
+      setPopup(null)
+    }
+    // 仅弹窗模式需要新窗口；网页端必须先在点击事件内占位，否则异步 open 会被拦截
     const inShell = Boolean((window as { desktop?: unknown }).desktop)
-    const placeholder = inShell ? null : window.open('', POPUP_NAME, POPUP_FEATURES)
+    const placeholder = mode === 'popup' && !inShell ? window.open('', POPUP_NAME, POPUP_FEATURES) : null
     if (placeholder) setPopup(placeholder)
 
-    adminApi.beginAuth()
+    adminApi.beginAuth(mode)
       .then((data) => {
+        if (mode === 'embed') {
+          if (!data.qr_data_url) {
+            placeholder?.close()
+            setAttempt(null)
+            setPopup(null)
+            setMessage('上游未返回二维码图片，请使用下方「新窗口登录」')
+            setPhase('error')
+            return
+          }
+          setAttempt(data)
+          setDeadline(Date.now() + data.expires_in * 1000)
+          setPhase('waiting')
+          return
+        }
         setAttempt(data)
         setDeadline(Date.now() + data.expires_in * 1000)
         setPhase('waiting')
@@ -131,6 +154,7 @@ export function Connect({
         console.error(error)
         placeholder?.close()
         setPopup(null)
+        setAttempt(null)
         setMessage(error instanceof Error ? error.message : '发起扫码失败')
         setPhase('error')
       })
@@ -147,6 +171,7 @@ export function Connect({
     popup?.close()
     setPopup(null)
     setAttempt(null)
+    setScanMode('embed')
     setPhase('idle')
     setMessage('')
     setAccount(null)
@@ -174,6 +199,7 @@ export function Connect({
   const showQrFlow = phase === 'starting' || phase === 'waiting' || phase === 'expired' || phase === 'error'
   const showConnected = phase === 'approved' || (connected && !showQrFlow)
   const remaining = Math.max(0, deadline - now)
+  const waitingEmbed = phase === 'waiting' && attempt?.mode === 'embed' && Boolean(attempt?.qr_data_url)
 
   return (
     <div className="space-y-6">
@@ -218,24 +244,52 @@ export function Connect({
 
       {!showConnected ? (
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
-        <Card className="lg:col-span-3" title="企业微信扫码" subtitle="扫码页会在新窗口打开，完成后自动回到这里">
+        <Card
+          className="lg:col-span-3"
+          title="企业微信扫码"
+          subtitle={waitingEmbed ? '使用企业微信扫描页面内二维码，完成后自动回到这里' : '支持扫码登录与新窗口登录，完成后自动回到这里'}
+        >
           {phase === 'idle' || phase === 'starting' || phase === 'expired' || phase === 'error' ? (
-            <div className="flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center dark:border-slate-700 dark:bg-slate-800/30">
-              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white shadow-card dark:bg-slate-800">
-                {phase === 'error' ? <TriangleAlert className="h-7 w-7 text-rose-500" /> : <QrCode className="h-7 w-7 text-brand-500" />}
+            <>
+              <div className="flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center dark:border-slate-700 dark:bg-slate-800/30">
+                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white shadow-card dark:bg-slate-800">
+                  {phase === 'error' ? <TriangleAlert className="h-7 w-7 text-rose-500" /> : <QrCode className="h-7 w-7 text-brand-500" />}
+                </div>
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
+                  {phase === 'expired'
+                    ? '二维码已过期'
+                    : phase === 'error'
+                      ? '扫码发起失败'
+                      : phase === 'starting'
+                        ? (scanMode === 'embed' ? '正在获取企业微信二维码…' : '正在发起扫码登录…')
+                        : '开始连接远端大模型服务'}
+                </p>
+                <p className="muted-text mt-2 max-w-sm">
+                  {message || (scanMode === 'popup'
+                    ? '点击下方按钮打开企业微信扫码窗口；服务端会自动保存访问令牌并在到期前续期。'
+                    : '点击下方按钮获取企业微信二维码；服务端会自动保存访问令牌并在到期前续期，无需反复扫码。')}
+                </p>
+                <div className="mt-6">
+                  <Button onClick={() => begin('embed')} loading={phase === 'starting' && scanMode === 'embed'} disabled={phase === 'starting'}>
+                    <QrCode className="h-4 w-4" /> {phase === 'expired' || phase === 'error' ? '重新获取二维码' : '扫码登录'}
+                  </Button>
+                </div>
               </div>
-              <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
-                {phase === 'expired' ? '二维码已过期' : phase === 'error' ? '扫码发起失败' : '开始连接远端大模型服务'}
-              </p>
-              <p className="muted-text mt-2 max-w-sm">
-                {message || '点击下方按钮获取企业微信扫码页。服务端会自动保存访问令牌并在到期前续期，无需反复扫码。'}
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-2">
-                <Button onClick={begin} loading={phase === 'starting'}>
-                  <QrCode className="h-4 w-4" /> {phase === 'expired' || phase === 'error' ? '重新发起扫码' : '发起扫码登录'}
+              <div className="mt-5 flex justify-center">
+                <Button variant="secondary" onClick={() => begin('popup')} loading={phase === 'starting' && scanMode === 'popup'} disabled={phase === 'starting'}>
+                  <ExternalLink className="h-4 w-4" /> 新窗口登录
                 </Button>
               </div>
-            </div>
+            </>
+          ) : attempt && attempt.mode === 'embed' && attempt.qr_data_url ? (
+            <EmbeddedQrPanel
+              remaining={remaining}
+              qrDataUrl={attempt.qr_data_url}
+              onRefreshQr={() => begin('embed')}
+              onRefreshStatus={() => void refreshScan()}
+              onCancel={cancel}
+              onUsePopup={() => begin('popup')}
+            />
           ) : attempt ? (
             <ScanWaitingPanel
               attempt={attempt}
@@ -282,7 +336,7 @@ export function Connect({
           accountLoading={accountLoading}
           accountUpdatedAt={accountUpdatedAt}
           onRefreshAccount={() => void refreshAccount()}
-          onRebegin={begin}
+          onRebegin={() => begin('embed')}
           onDisconnect={() => setConfirming(true)}
         />
       )}
