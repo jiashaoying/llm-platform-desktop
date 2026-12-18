@@ -367,6 +367,7 @@ export function createUpstream({ config, store, log = () => {}, fetchImpl = fetc
 
   function statusSnapshot() {
     const snapshot = store.get().upstream
+    const refreshError = snapshot?.last_refresh_error
     return {
       configured,
       status: !configured
@@ -380,7 +381,10 @@ export function createUpstream({ config, store, log = () => {}, fetchImpl = fetc
       access_expires_at: snapshot?.access_expires_at ?? null,
       refresh_expires_at: snapshot?.refresh_expires_at ?? null,
       refresh_expires_is_estimate: Boolean(snapshot?.refresh_expires_is_estimate),
-      last_refresh_error: snapshot?.last_refresh_error ?? null,
+      // 状态文件内部保留 { at, message }，对管理接口只暴露可渲染的错误文案
+      last_refresh_error: typeof refreshError === 'string'
+        ? refreshError
+        : refreshError?.message ?? null,
       refreshing: Boolean(refreshInFlight),
       next_allowed_at: nextAllowedAt || null,
     }

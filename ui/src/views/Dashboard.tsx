@@ -52,6 +52,13 @@ export function Dashboard({
 
   const connected = status?.status === 'active'
   const needsLogin = configured && !connected
+  // 兼容旧版本落盘的 { at, message } 结构，避免把对象直接交给 React 渲染导致白屏
+  const rawRefreshError: unknown = status?.last_refresh_error
+  const refreshError = typeof rawRefreshError === 'string'
+    ? rawRefreshError
+    : rawRefreshError && typeof rawRefreshError === 'object' && 'message' in rawRefreshError
+      ? String((rawRefreshError as { message?: unknown }).message || '')
+      : ''
 
   const renew = (): void => {
     setRenewing(true)
@@ -122,9 +129,9 @@ export function Dashboard({
             <Stat label="最近刷新" value={formatTime(status?.last_refresh_at ?? null)} />
           </div>
 
-          {status?.last_refresh_error && (
+          {refreshError && (
             <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-              最近一次续期失败：{status.last_refresh_error}
+              最近一次续期失败：{refreshError}
             </p>
           )}
 

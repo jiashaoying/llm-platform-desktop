@@ -157,6 +157,10 @@ try {
   const status = await request('/api/admin/status', { headers: auth })
   check(status.body?.status === 'active', '上游状态为已连接')
   check(status.body?.lan_urls?.length > 0, '返回局域网访问地址')
+  check(
+    status.body?.last_refresh_error === null || typeof status.body?.last_refresh_error === 'string',
+    '续期错误字段为可渲染文案',
+  )
   const models = await request('/api/admin/models', { headers: auth })
   check(models.body?.models?.length > 0, '返回上游模型列表')
 
